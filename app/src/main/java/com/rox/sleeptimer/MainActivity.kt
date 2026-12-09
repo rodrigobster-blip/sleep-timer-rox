@@ -343,19 +343,12 @@ private fun SleepTimerScreen(
         ) {
             // Encabezado
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Sleep Timer Rox V4",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = RoxTextPrimary
-                    )
-                    Text(
-                        text = "Sin publicidad · 100% sin conexión · Audio multimedia",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = RoxTextMuted
-                    )
-                }
+                Text(
+                    text = "Sleep Timer Rox V5",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = RoxTextPrimary
+                )
             }
 
             // Panel activo si está en marcha con botones +5 min y +10 min
@@ -458,19 +451,12 @@ private fun SleepTimerScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Volumen actual",
-                                color = RoxTextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Al iniciar parte de este volumen (puedes usar -/+ o escribir)",
-                                color = RoxTextMuted,
-                                fontSize = 11.sp
-                            )
-                        }
+                        Text(
+                            text = "Volumen actual",
+                            color = RoxTextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -484,15 +470,15 @@ private fun SleepTimerScreen(
                                 onStep = { stepDelta ->
                                     onApplyLiveVolume((currentVolumePercent + stepDelta).coerceIn(0, 100))
                                 },
-                                modifier = Modifier.width(64.dp)
+                                modifier = Modifier.width(82.dp)
                             )
 
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
-                                    .background(RoxSurfaceVariant, RoundedCornerShape(12.dp))
-                                    .border(1.dp, RoxOutline, RoundedCornerShape(12.dp))
+                                    .height(60.dp)
+                                    .background(RoxSurfaceVariant, RoundedCornerShape(14.dp))
+                                    .border(1.dp, RoxOutline, RoundedCornerShape(14.dp))
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
@@ -512,7 +498,7 @@ private fun SleepTimerScreen(
                                     cursorBrush = SolidColor(RoxAmber),
                                     textStyle = TextStyle(
                                         color = RoxAmber,
-                                        fontSize = 22.sp,
+                                        fontSize = 26.sp,
                                         fontWeight = FontWeight.Bold,
                                         textAlign = TextAlign.Center,
                                         fontFamily = FontFamily.Monospace
@@ -523,7 +509,7 @@ private fun SleepTimerScreen(
                                 Text(
                                     text = "%",
                                     color = RoxTextMuted,
-                                    fontSize = 16.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -535,7 +521,7 @@ private fun SleepTimerScreen(
                                 onStep = { stepDelta ->
                                     onApplyLiveVolume((currentVolumePercent + stepDelta).coerceIn(0, 100))
                                 },
-                                modifier = Modifier.width(64.dp)
+                                modifier = Modifier.width(82.dp)
                             )
                         }
 
@@ -839,10 +825,10 @@ private fun RepeatVolumeButton(
 
     Box(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(60.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(RoxSurfaceVariant)
-            .border(1.dp, RoxAmber.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .border(1.5.dp, RoxAmber.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
             .pointerInput(delta) {
                 coroutineScope {
                     awaitEachGesture {
@@ -878,7 +864,7 @@ private fun RepeatVolumeButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = RoxAmber,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(30.dp)
         )
     }
 }

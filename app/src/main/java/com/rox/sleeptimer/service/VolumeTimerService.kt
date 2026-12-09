@@ -322,7 +322,7 @@ class VolumeTimerService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentTitle("Sleep Timer Rox V4 activo")
+            .setContentTitle("Sleep Timer Rox V5 activo")
             .setContentText(contentText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
