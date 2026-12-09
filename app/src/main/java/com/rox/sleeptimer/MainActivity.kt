@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,7 +19,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,7 +49,6 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,20 +61,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +102,9 @@ import com.rox.sleeptimer.ui.theme.RoxSurfaceVariant
 import com.rox.sleeptimer.ui.theme.RoxTextMuted
 import com.rox.sleeptimer.ui.theme.RoxTextPrimary
 import com.rox.sleeptimer.ui.theme.SleepTimerRoxTheme
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -104,13 +115,16 @@ class MainActivity : ComponentActivity() {
 
     private val deviceVolumePercentState = mutableIntStateOf(60)
     private val batteryExemptState = mutableStateOf(true)
+    private var lastAppVolumeChangeMs = 0L
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            deviceVolumePercentState.intValue = readCurrentMediaVolumePercent()
+            if (SystemClock.elapsedRealtime() - lastAppVolumeChangeMs > 450L) {
+                deviceVolumePercentState.intValue = readCurrentMediaVolumePercent()
+            }
         }
     }
 
@@ -126,10 +140,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             SleepTimerRoxTheme {
                 SleepTimerScreen(
-                    deviceVolumePercent = deviceVolumePercentState.intValue,
+                    currentVolumePercent = deviceVolumePercentState.intValue,
                     isBatteryExempt = batteryExemptState.value,
                     storage = storage,
-                    onRefreshDeviceVolume = { readCurrentMediaVolumePercent() },
                     onApplyLiveVolume = { percent -> applyMediaVolume(percent) },
                     onStartTimer = { startVol, steps, mode, pauseAtEnd ->
                         startTimerService(startVol, steps, mode, pauseAtEnd)
@@ -162,10 +175,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyMediaVolume(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        lastAppVolumeChangeMs = SystemClock.elapsedRealtime()
+        deviceVolumePercentState.intValue = clamped
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val targetIndex = ((percent.coerceIn(0, 100) / 100.0) * max).roundToInt().coerceIn(0, max)
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
-        deviceVolumePercentState.intValue = readCurrentMediaVolumePercent()
+        val targetIndex = ((clamped / 100.0) * max).roundToInt().coerceIn(0, max)
+        val currentIndex = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (targetIndex != currentIndex) {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
+        }
     }
 
     private fun startTimerService(
@@ -228,10 +246,9 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun SleepTimerScreen(
-    deviceVolumePercent: Int,
+    currentVolumePercent: Int,
     isBatteryExempt: Boolean,
     storage: PresetStorage,
-    onRefreshDeviceVolume: () -> Int,
     onApplyLiveVolume: (Int) -> Unit,
     onStartTimer: (Int, List<VolumeStep>, TransitionMode, Boolean) -> Unit,
     onExtendTimer: (Int) -> Unit,
@@ -240,9 +257,13 @@ private fun SleepTimerScreen(
 ) {
     val timerStatus by VolumeTimerService.status.collectAsState()
 
-    var startVolumePercent by remember {
-        mutableIntStateOf(storage.loadLastStartVolume() ?: deviceVolumePercent)
+    var volumeText by remember { mutableStateOf(currentVolumePercent.toString()) }
+    LaunchedEffect(currentVolumePercent) {
+        if (volumeText.toIntOrNull() != currentVolumePercent) {
+            volumeText = currentVolumePercent.toString()
+        }
     }
+
     var steps by remember { mutableStateOf(storage.loadActiveSteps()) }
     var transitionMode by remember { mutableStateOf(storage.loadTransitionMode()) }
     var pauseAtEnd by remember { mutableStateOf(storage.loadPauseAtEnd()) }
@@ -264,7 +285,7 @@ private fun SleepTimerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(RoxBackground)
-                    .navigationBarsPadding() // Respeta la barra de flechas de Android
+                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 if (timerStatus.isRunning) {
@@ -291,9 +312,8 @@ private fun SleepTimerScreen(
                                 feedbackMessage = "Añade al menos un tramo válido."
                             } else {
                                 persistSteps(sorted)
-                                storage.saveLastStartVolume(startVolumePercent)
                                 feedbackMessage = null
-                                onStartTimer(startVolumePercent, sorted, transitionMode, pauseAtEnd)
+                                onStartTimer(currentVolumePercent, sorted, transitionMode, pauseAtEnd)
                             }
                         },
                         modifier = Modifier
@@ -325,7 +345,7 @@ private fun SleepTimerScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Sleep Timer Rox V2",
+                        text = "Sleep Timer Rox V3",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = RoxTextPrimary
@@ -335,37 +355,6 @@ private fun SleepTimerScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = RoxTextMuted
                     )
-                }
-            }
-
-            // Atajos rápidos de tiempo (15m, 30m, 45m, 60m)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val quickPresets = listOf(
-                        "15 min" to listOf(VolumeStep(1L, 8, 35), VolumeStep(2L, 15, 0)),
-                        "30 min" to listOf(VolumeStep(1L, 15, 40), VolumeStep(2L, 30, 0)),
-                        "45 min" to listOf(VolumeStep(1L, 20, 50), VolumeStep(2L, 35, 20), VolumeStep(3L, 45, 0)),
-                        "60 min" to listOf(VolumeStep(1L, 20, 60), VolumeStep(2L, 40, 30), VolumeStep(3L, 55, 10), VolumeStep(4L, 60, 0))
-                    )
-                    quickPresets.forEach { (label, presetSteps) ->
-                        OutlinedButton(
-                            onClick = {
-                                persistSteps(presetSteps)
-                                feedbackMessage = "Configuración rápida: $label"
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, RoxOutline)
-                        ) {
-                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RoxAmber, maxLines = 1, softWrap = false)
-                        }
-                    }
                 }
             }
 
@@ -424,7 +413,6 @@ private fun SleepTimerScreen(
                                 )
                             }
 
-                            // Botones para alargar tiempo en la cama (+5m / +10m)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -457,7 +445,7 @@ private fun SleepTimerScreen(
                 }
             }
 
-            // Tarjeta de volumen inicial con barra deslizante en tiempo real y +/-
+            // Tarjeta única de Volumen actual (sincronizada con el teléfono, dígitos y +/- con aceleración)
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = RoxSurface),
@@ -468,102 +456,87 @@ private fun SleepTimerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("Volumen inicial de partida", color = RoxTextMuted, fontSize = 12.sp)
-                                Text(
-                                    text = "$startVolumePercent%",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = RoxAmber
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("Teléfono ahora", color = RoxTextMuted, fontSize = 11.sp)
-                                Text(
-                                    text = "$deviceVolumePercent%",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = RoxTextPrimary
-                                )
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Volumen actual",
+                                color = RoxTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Al iniciar parte de este volumen (puedes usar -/+ o escribir)",
+                                color = RoxTextMuted,
+                                fontSize = 11.sp
+                            )
                         }
 
-                        // Slider en tiempo real con botones [-] y [+]
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            IconButton(
-                                onClick = {
-                                    val newVol = (startVolumePercent - 5).coerceIn(0, 100)
-                                    startVolumePercent = newVol
-                                    onApplyLiveVolume(newVol)
-                                    storage.saveLastStartVolume(newVol)
+                            RepeatVolumeButton(
+                                icon = Icons.Rounded.Remove,
+                                contentDescription = "Bajar volumen",
+                                delta = -1,
+                                onStep = { stepDelta ->
+                                    onApplyLiveVolume((currentVolumePercent + stepDelta).coerceIn(0, 100))
                                 },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "Menos volumen", tint = RoxAmber, modifier = Modifier.size(18.dp))
-                            }
-
-                            Slider(
-                                value = startVolumePercent.toFloat(),
-                                onValueChange = { floatVal ->
-                                    val newVol = floatVal.roundToInt()
-                                    startVolumePercent = newVol
-                                    onApplyLiveVolume(newVol)
-                                },
-                                onValueChangeFinished = {
-                                    storage.saveLastStartVolume(startVolumePercent)
-                                },
-                                valueRange = 0f..100f,
-                                modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = RoxAmber,
-                                    activeTrackColor = RoxAmber,
-                                    inactiveTrackColor = RoxOutline
-                                )
+                                modifier = Modifier.width(64.dp)
                             )
 
-                            IconButton(
-                                onClick = {
-                                    val newVol = (startVolumePercent + 5).coerceIn(0, 100)
-                                    startVolumePercent = newVol
-                                    onApplyLiveVolume(newVol)
-                                    storage.saveLastStartVolume(newVol)
-                                },
-                                modifier = Modifier.size(32.dp)
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .background(RoxSurfaceVariant, RoundedCornerShape(12.dp))
+                                    .border(1.dp, RoxOutline, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Más volumen", tint = RoxAmber, modifier = Modifier.size(18.dp))
+                                BasicTextField(
+                                    value = volumeText,
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }.take(3)
+                                        volumeText = digits
+                                        digits.toIntOrNull()?.let { parsed ->
+                                            val clamped = parsed.coerceIn(0, 100)
+                                            if (parsed > 100) volumeText = "100"
+                                            onApplyLiveVolume(clamped)
+                                        }
+                                    },
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(RoxAmber),
+                                    textStyle = TextStyle(
+                                        color = RoxAmber,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "%",
+                                    color = RoxTextMuted,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                        }
 
-                        OutlinedButton(
-                            onClick = {
-                                val current = onRefreshDeviceVolume()
-                                startVolumePercent = current
-                                storage.saveLastStartVolume(current)
-                                feedbackMessage = "Fijado en $current% (volumen actual del teléfono)."
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(36.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            border = BorderStroke(1.dp, RoxAmber.copy(alpha = 0.6f))
-                        ) {
-                            Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = RoxAmber, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Usar volumen actual del teléfono", color = RoxTextPrimary, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                            RepeatVolumeButton(
+                                icon = Icons.Rounded.Add,
+                                contentDescription = "Subir volumen",
+                                delta = 1,
+                                onStep = { stepDelta ->
+                                    onApplyLiveVolume((currentVolumePercent + stepDelta).coerceIn(0, 100))
+                                },
+                                modifier = Modifier.width(64.dp)
+                            )
                         }
 
                         feedbackMessage?.let { msg ->
@@ -591,7 +564,7 @@ private fun SleepTimerScreen(
                         onClick = {
                             val nextId = (steps.maxOfOrNull { it.id } ?: 0L) + 1L
                             val lastMinute = steps.maxOfOrNull { it.minute } ?: 0
-                            val lastVolume = steps.lastOrNull()?.volumePercent ?: startVolumePercent
+                            val lastVolume = steps.lastOrNull()?.volumePercent ?: currentVolumePercent
                             val suggestedVolume = (lastVolume - 20).coerceAtLeast(0)
                             persistSteps(steps + VolumeStep(nextId, lastMinute + 15, suggestedVolume))
                         },
@@ -610,11 +583,13 @@ private fun SleepTimerScreen(
                 }
             }
 
-            // Lista editable de [minuto, volumen] (Compacta)
+            // Lista editable de tramos con rango claro: "Min X a [ Y ] ➜ [ Z % ]"
             itemsIndexed(steps, key = { _, step -> step.id }) { index, step ->
+                val startMinute = if (index == 0) 1 else (steps[index - 1].minute + 1)
                 StepRowEditor(
                     step = step,
                     index = index,
+                    startMinute = startMinute,
                     canDelete = steps.size > 1,
                     onUpdate = { newMin, newVol ->
                         val updated = steps.map {
@@ -844,9 +819,66 @@ private fun SleepTimerScreen(
 }
 
 @Composable
+private fun RepeatVolumeButton(
+    icon: ImageVector,
+    contentDescription: String,
+    delta: Int,
+    onStep: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentOnStep by rememberUpdatedState(onStep)
+
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(RoxSurfaceVariant)
+            .border(1.dp, RoxAmber.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .pointerInput(delta) {
+                coroutineScope {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        currentOnStep(delta)
+                        val repeatJob = launch {
+                            delay(400L)
+                            var ticks = 0
+                            while (true) {
+                                val stepSize = when {
+                                    ticks < 8 -> 1
+                                    ticks < 18 -> 2
+                                    else -> 5
+                                }
+                                val stepDelay = when {
+                                    ticks < 8 -> 120L
+                                    ticks < 18 -> 85L
+                                    else -> 65L
+                                }
+                                currentOnStep(delta * stepSize)
+                                ticks++
+                                delay(stepDelay)
+                            }
+                        }
+                        waitForUpOrCancellation()
+                        repeatJob.cancel()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = RoxAmber,
+            modifier = Modifier.size(24.dp)
+        )
+    }
+}
+
+@Composable
 private fun StepRowEditor(
     step: VolumeStep,
     index: Int,
+    startMinute: Int,
     canDelete: Boolean,
     onUpdate: (Int, Int) -> Unit,
     onDelete: () -> Unit
@@ -863,7 +895,7 @@ private fun StepRowEditor(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -871,13 +903,24 @@ private fun StepRowEditor(
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
                 color = RoxAmber,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.width(22.dp)
             )
 
-            // Campo Minuto compacto
+            Text(
+                text = "Min $startMinute a",
+                color = RoxTextMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
+
+            // Campo Minuto final compacto
             CompactNumberBox(
                 value = minuteText,
-                suffix = "min",
+                suffix = "",
                 onValueChange = { raw ->
                     val digits = raw.filter { it.isDigit() }.take(3)
                     minuteText = digits
@@ -907,7 +950,7 @@ private fun StepRowEditor(
             IconButton(
                 onClick = onDelete,
                 enabled = canDelete,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(30.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Delete,
@@ -940,6 +983,7 @@ private fun CompactNumberBox(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
+            cursorBrush = SolidColor(RoxAmber),
             textStyle = TextStyle(
                 color = RoxTextPrimary,
                 fontSize = 15.sp,
@@ -950,12 +994,14 @@ private fun CompactNumberBox(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f)
         )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text = suffix,
-            color = RoxTextMuted,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium
-        )
+        if (suffix.isNotEmpty()) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = suffix,
+                color = RoxTextMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
