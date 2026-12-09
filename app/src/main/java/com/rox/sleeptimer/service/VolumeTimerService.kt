@@ -120,7 +120,10 @@ class VolumeTimerService : Service() {
         timerJob?.cancel()
         releaseWakeLock()
 
-        val sortedSteps = steps.filter { it.minute > 0 }.sortedBy { it.minute }
+        val sortedSteps = steps
+            .filter { it.minute > 0 }
+            .sortedBy { it.minute }
+            .mapIndexed { idx, s -> if (idx == 0) s.copy(volumePercent = startVolumePercent) else s }
         val totalSeconds = sortedSteps.last().minute * 60
 
         activeSteps = sortedSteps
@@ -319,7 +322,7 @@ class VolumeTimerService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentTitle("Sleep Timer Rox V3 activo")
+            .setContentTitle("Sleep Timer Rox V4 activo")
             .setContentText(contentText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -32,8 +32,11 @@ data class TimerStatus(
 
 object VolumeScheduleMath {
     /**
-     * Calcula el volumen multimedia objetivo (0..100) para un tiempo transcurrido en segundos,
-     * partiendo de startVolumePercent en el minuto 0.
+     * Calcula el volumen multimedia objetivo (0..100) para un tiempo transcurrido en segundos.
+     * - Tramo 1 (0 .. T1.minute): mantiene fijo startVolumePercent (el volumen actual de partida).
+     * - Tramo k (T(k-1).minute .. Tk.minute):
+     *     - En modo STEP: aplica inmediatamente Tk.volumePercent durante todo el tramo k.
+     *     - En modo GRADUAL: baja progresivamente desde el volumen del tramo anterior hasta Tk.volumePercent.
      */
     fun computeVolumePercent(
         elapsedSeconds: Double,
@@ -41,30 +44,36 @@ object VolumeScheduleMath {
         steps: List<VolumeStep>,
         mode: TransitionMode
     ): Int {
+        val safeStart = startVolumePercent.coerceIn(0, 100)
         val sorted = steps.filter { it.minute > 0 }.sortedBy { it.minute }
-        if (sorted.isEmpty()) return startVolumePercent.coerceIn(0, 100)
+        if (sorted.isEmpty()) return safeStart
 
         val elapsedMinutes = (elapsedSeconds / 60.0).coerceAtLeast(0.0)
+        val first = sorted.first()
+
+        // Tramo 1: se mantiene estable en el volumen actual de partida
+        if (elapsedMinutes < first.minute) {
+            return safeStart
+        }
+
         val last = sorted.last()
         if (elapsedMinutes >= last.minute) {
-            return last.volumePercent.coerceIn(0, 100)
+            return if (sorted.size == 1) safeStart else last.volumePercent.coerceIn(0, 100)
         }
 
-        val points = buildList {
-            add(0 to startVolumePercent.coerceIn(0, 100))
-            sorted.forEach { add(it.minute to it.volumePercent.coerceIn(0, 100)) }
-        }
+        for (i in 1 until sorted.size) {
+            val m1 = sorted[i - 1].minute
+            val m2 = sorted[i].minute
+            val vPrev = if (i == 1) safeStart else sorted[i - 1].volumePercent.coerceIn(0, 100)
+            val vTarget = sorted[i].volumePercent.coerceIn(0, 100)
 
-        for (i in 0 until points.lastIndex) {
-            val (m1, v1) = points[i]
-            val (m2, v2) = points[i + 1]
             if (elapsedMinutes >= m1 && elapsedMinutes < m2) {
                 if (mode == TransitionMode.STEP) {
-                    return v1.coerceIn(0, 100)
+                    return vTarget
                 }
                 val span = (m2 - m1).coerceAtLeast(1).toDouble()
                 val ratio = ((elapsedMinutes - m1) / span).coerceIn(0.0, 1.0)
-                return (v1 + (v2 - v1) * ratio).toInt().coerceIn(0, 100)
+                return (vPrev + (vTarget - vPrev) * ratio).toInt().coerceIn(0, 100)
             }
         }
 

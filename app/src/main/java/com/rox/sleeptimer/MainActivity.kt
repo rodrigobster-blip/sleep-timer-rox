@@ -345,7 +345,7 @@ private fun SleepTimerScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Sleep Timer Rox V3",
+                        text = "Sleep Timer Rox V4",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = RoxTextPrimary
@@ -564,7 +564,11 @@ private fun SleepTimerScreen(
                         onClick = {
                             val nextId = (steps.maxOfOrNull { it.id } ?: 0L) + 1L
                             val lastMinute = steps.maxOfOrNull { it.minute } ?: 0
-                            val lastVolume = steps.lastOrNull()?.volumePercent ?: currentVolumePercent
+                            val lastVolume = if (steps.size <= 1) {
+                                currentVolumePercent
+                            } else {
+                                steps.lastOrNull()?.volumePercent ?: currentVolumePercent
+                            }
                             val suggestedVolume = (lastVolume - 20).coerceAtLeast(0)
                             persistSteps(steps + VolumeStep(nextId, lastMinute + 15, suggestedVolume))
                         },
@@ -583,14 +587,17 @@ private fun SleepTimerScreen(
                 }
             }
 
-            // Lista editable de tramos con rango claro: "Min X a [ Y ] ➜ [ Z % ]"
+            // Lista editable de tramos con rango claro:
+            // T1 siempre mantiene el volumen actual de partida; T2+ son editables en minuto y volumen.
             itemsIndexed(steps, key = { _, step -> step.id }) { index, step ->
                 val startMinute = if (index == 0) 1 else (steps[index - 1].minute + 1)
                 StepRowEditor(
                     step = step,
                     index = index,
                     startMinute = startMinute,
-                    canDelete = steps.size > 1,
+                    isFirstStep = index == 0,
+                    currentVolumePercent = currentVolumePercent,
+                    canDelete = steps.size > 1 && index > 0,
                     onUpdate = { newMin, newVol ->
                         val updated = steps.map {
                             if (it.id == step.id) it.copy(minute = newMin, volumePercent = newVol) else it
@@ -736,7 +743,9 @@ private fun SleepTimerScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(preset.name, color = RoxTextPrimary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                            val summary = preset.steps.joinToString(" · ") { "${it.minute}m ➜ ${it.volumePercent}%" }
+                            val summary = preset.steps.mapIndexed { idx, s ->
+                                if (idx == 0) "1-${s.minute}m (actual)" else "${preset.steps[idx - 1].minute + 1}-${s.minute}m ➜ ${s.volumePercent}%"
+                            }.joinToString(" · ")
                             Text(summary, color = RoxTextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -879,6 +888,8 @@ private fun StepRowEditor(
     step: VolumeStep,
     index: Int,
     startMinute: Int,
+    isFirstStep: Boolean,
+    currentVolumePercent: Int,
     canDelete: Boolean,
     onUpdate: (Int, Int) -> Unit,
     onDelete: () -> Unit
@@ -933,19 +944,41 @@ private fun StepRowEditor(
 
             Text("➜", color = RoxTextMuted, fontWeight = FontWeight.Bold, fontSize = 12.sp)
 
-            // Campo Volumen compacto
-            CompactNumberBox(
-                value = volumeText,
-                suffix = "%",
-                onValueChange = { raw ->
-                    val digits = raw.filter { it.isDigit() }.take(3)
-                    volumeText = digits
-                    digits.toIntOrNull()?.let { parsed ->
-                        onUpdate(step.minute, parsed.coerceIn(0, 100))
-                    }
-                },
-                modifier = Modifier.weight(1f)
-            )
+            if (isFirstStep) {
+                // Tramo 1: siempre fijado al volumen actual del teléfono
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .background(RoxBackground, RoundedCornerShape(8.dp))
+                        .border(1.dp, RoxAmber.copy(alpha = 0.4f), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$currentVolumePercent%",
+                        color = RoxAmber,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else {
+                // Tramos 2+: campo Volumen editable
+                CompactNumberBox(
+                    value = volumeText,
+                    suffix = "%",
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(3)
+                        volumeText = digits
+                        digits.toIntOrNull()?.let { parsed ->
+                            onUpdate(step.minute, parsed.coerceIn(0, 100))
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             IconButton(
                 onClick = onDelete,
@@ -955,7 +988,7 @@ private fun StepRowEditor(
                 Icon(
                     imageVector = Icons.Rounded.Delete,
                     contentDescription = "Borrar tramo",
-                    tint = if (canDelete) RoxDanger else RoxOutline.copy(alpha = 0.4f),
+                    tint = if (canDelete) RoxDanger else RoxOutline.copy(alpha = 0.25f),
                     modifier = Modifier.size(18.dp)
                 )
             }
